@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Alpamayo 1.5 Demo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="page-bg" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <div class="brand-name">Alpamayo 1.5</div>
+        <div class="brand-sub">推理演示台</div>
+      </div>
+    </div>
+    <label class="clip-picker">
+      <span>Clip</span>
+      <select id="clipSelect"></select>
+    </label>
+    <div id="status" class="status">加载中…</div>
+  </header>
+
+  <main class="layout">
+    <section class="panel cameras">
+      <div class="panel-head">
+        <div class="panel-title">相机预览</div>
+        <div class="panel-hint">点击图像可放大</div>
+      </div>
+      <div id="cameraGrid" class="camera-grid"></div>
+      <div class="timeline">
+        <input id="tSlider" type="range" min="0" max="0" value="0" />
+        <div class="timeline-meta">
+          <span id="tIndex">0 / 0</span>
+          <span id="tStamp">t0=—</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel actions">
+      <div class="panel-title">动作</div>
+
+      <div class="nav-block">
+        <div class="sub-title">导航指令（可选）</div>
+        <div id="navPresets" class="chips"></div>
+        <textarea id="navInput" rows="2" placeholder="留空=无指令；例：Turn left in 40m."></textarea>
+        <button id="btnClearNav" class="ghost" type="button">清空指令</button>
+      </div>
+      <button id="btnTraj" class="primary" type="button">预测轨迹</button>
+
+      <div class="vqa-block">
+        <div class="sub-title">VQA 提问</div>
+        <div id="vqaPresets" class="chips"></div>
+        <textarea id="vqaInput" rows="3" placeholder="输入驾驶相关问题…"></textarea>
+        <button id="btnVqa" class="secondary" type="button">提问</button>
+      </div>
+
+      <div id="busyBanner" class="busy hidden">推理进行中…</div>
+    </aside>
+
+    <section class="panel results">
+      <div class="panel-title">结果</div>
+      <div class="results-grid">
+        <div class="text-out">
+          <div class="sub-title">文本交互 · Chain-of-Causation / Answer</div>
+          <pre id="textOut">选择时间点后点击「预测轨迹」或「提问」，推理文本会显示在这里。</pre>
+        </div>
+        <div class="bev-wrap">
+          <div class="sub-title">BEV 预测轨迹</div>
+          <canvas id="bevCanvas" width="480" height="400"></canvas>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="相机放大预览">
+    <button id="lightboxClose" class="lightbox-close" type="button" aria-label="关闭">×</button>
+    <div class="lightbox-inner">
+      <img id="lightboxImg" alt="放大预览" />
+      <div id="lightboxCaption" class="lightbox-caption"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
