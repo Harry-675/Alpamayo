@@ -56,3 +56,21 @@ uvicorn webapp.server:app --host 0.0.0.0 --port 7860
 `nav_text` 可选：填入导航指令后，轨迹会条件化生成；留空则无指令自由预测。
 
 单并发：推理进行中再次请求返回 HTTP 409。
+
+## 3. OpenAI 兼容 VQA 服务（供 VLM_Infer 调用）
+
+独立进程，默认端口 **7861**（与演示台 7860 分离）：
+
+```bash
+source a1_5_venv/bin/activate
+cd /mnt/vepfs/share/gw00367839/Documents/alpamayo1.5
+CUDA_VISIBLE_DEVICES=0 uvicorn webapp.openai_server:app --host 0.0.0.0 --port 7861
+```
+
+- `GET /health`
+- `GET /v1/models`
+- `POST /v1/chat/completions`（仅单图 VQA：最后一条 user 文本 + base64 `data:image`）
+- 单图会 repeat×4 帧，`camera_indices=[1]`；`stream=true` 时为假 SSE
+- 忙时返回 HTTP 409
+
+`VLM_Infer` 侧在 `config/web_llm_presets.yaml` 增加 preset，`base_url: http://127.0.0.1:7861/v1`，`image_transport: base64`。
