@@ -28,7 +28,9 @@ html, body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
-  height: 100%;
+  min-height: 100%;
+  height: auto;
+  overflow-x: hidden;
 }
 
 .page-bg {
@@ -119,10 +121,12 @@ html, body {
 .layout {
   display: grid;
   grid-template-columns: 1.45fr 0.7fr;
-  grid-template-rows: auto minmax(280px, 1fr);
+  grid-template-rows: auto auto auto;
+  align-content: start;
   gap: 0.85rem;
   padding: 0.85rem;
-  height: calc(100% - 62px);
+  min-height: calc(100% - 62px);
+  height: auto;
 }
 .panel {
   background: var(--panel);
@@ -148,11 +152,20 @@ html, body {
   flex-direction: column;
   min-height: 0;
 }
+.det-panel {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  margin-top: 0;
+  padding-top: 0.9rem;
+  border-top: none;
+}
+.det-panel.hidden { display: none; }
 
 .panel-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 0.75rem;
   margin-bottom: 0.55rem;
 }
@@ -340,8 +353,67 @@ textarea:focus {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.9fr);
   gap: 0.85rem;
-  flex: 1;
-  min-height: 0;
+  min-height: 260px;
+}
+.det-cam-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.det-cam-picker select {
+  background: var(--panel-solid);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.25rem 0.45rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--text);
+}
+.det-stage {
+  margin-top: 0.5rem;
+  background: #0b1220;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: auto;
+  max-height: 420px;
+  display: flex;
+  justify-content: center;
+}
+#detCanvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.det-meta {
+  margin-top: 0.4rem;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.lightbox-stage {
+  position: relative;
+  background: #0b1220;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.lightbox-inner img {
+  display: block;
+  max-width: 96vw;
+  max-height: calc(92vh - 48px);
+  object-fit: contain;
+  background: #0b1220;
+}
+.lightbox-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
 }
 .text-out,
 .bev-wrap {
@@ -450,7 +522,7 @@ textarea:focus {
     grid-template-rows: auto;
     height: auto;
   }
-  .cameras, .actions, .results { grid-column: 1; grid-row: auto; }
+  .cameras, .actions, .results, .det-panel { grid-column: 1; grid-row: auto; }
   .results-grid { grid-template-columns: 1fr; }
   .camera-grid { grid-template-columns: repeat(2, 1fr); }
   .clip-picker select { min-width: 180px; }

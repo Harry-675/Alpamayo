@@ -23,6 +23,9 @@ DEFAULT_CAMERA_MAP: dict[int, str] = {
 }
 
 CAMERA_DISPLAY_ORDER = [0, 1, 2, 6]
+# Official VQA notebook uses a single front-wide camera; multi-cam + low
+# max_pixels tends to latch answers/boxes onto the most salient obstacle.
+VQA_CAMERA_ORDER = [1]
 CAMERA_LABELS = {
     0: "Front left",
     1: "Front",
@@ -41,6 +44,7 @@ VQA_PRESETS = [
     "What are the key traffic elements visible in this scene and how should they influence driving behavior?",
     "Is the lane ahead clear?",
     "Are there any pedestrians or cyclists nearby?",
+    "Where is the exit sign? Return the bounding box as [x1, y1, x2, y2] in normalized coordinates.",
 ]
 
 NAV_PRESETS = [

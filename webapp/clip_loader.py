@@ -42,6 +42,14 @@ def _load_rgb_chw(path: Path, size_hw: tuple[int, int] = MODEL_IMAGE_SIZE) -> to
     return torch.from_numpy(arr).permute(2, 0, 1).contiguous()
 
 
+def _load_rgb_pil(path: Path, size_hw: tuple[int, int] | None = None) -> Image.Image:
+    with Image.open(path) as im:
+        im = im.convert("RGB")
+        if size_hw is not None and im.size != (size_hw[1], size_hw[0]):
+            im = im.resize((size_hw[1], size_hw[0]), Image.Resampling.BILINEAR)
+        return im.copy()
+
+
 class ClipCacheStore:
     """Read preprocessed clip cache."""
 
@@ -115,6 +123,16 @@ class ClipCacheStore:
             raise FileNotFoundError(f"Original image missing: {path}")
         return path
 
+    def model_input_jpeg(self, clip_id: str, t0_us: int, alp_cam: int) -> bytes:
+        """JPEG bytes of the exact RGB tensor size fed into the model (pre-processor)."""
+        import io
+
+        path = self.original_image_path(clip_id, t0_us, alp_cam)
+        im = _load_rgb_pil(path, MODEL_IMAGE_SIZE)
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=92)
+        return buf.getvalue()
+
     @lru_cache(maxsize=8)
     def _frames(self, clip_id: str) -> tuple[dict[str, Any], ...]:
         path = self.cache_root / clip_id / "frames.jsonl"
@@ -131,8 +149,19 @@ class ClipCacheStore:
         data = np.load(self.cache_root / clip_id / "ego_poses.npz")
         return data["times_us"], data["xyz"], data["rot_mats"]
 
-    def load_model_inputs(self, clip_id: str, t0_us: int) -> dict[str, Any]:
-        """Build Alpamayo-ready tensors for a clip at t0_us."""
+    def load_model_inputs(
+        self,
+        clip_id: str,
+        t0_us: int,
+        camera_indices: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """Build Alpamayo-ready tensors for a clip at t0_us.
+
+        Args:
+            camera_indices: Subset of Alpamayo camera ids to include.
+                Defaults to ``CAMERA_DISPLAY_ORDER`` (4 cams). Official VQA
+                examples often use only the front wide camera.
+        """
         meta = self.meta(clip_id)
         clips_root = Path(meta.get("clips_root") or self.clips_root)
         clip_dir = clips_root / clip_id
@@ -143,9 +172,14 @@ class ClipCacheStore:
         t0_list = meta["t0_us_list"]
         t0_us = int(min(t0_list, key=lambda t: abs(t - t0_us)))
 
+        cam_order = list(camera_indices) if camera_indices else list(CAMERA_DISPLAY_ORDER)
+        for alp_idx in cam_order:
+            if alp_idx not in DEFAULT_CAMERA_MAP:
+                raise KeyError(f"Unknown camera index: {alp_idx}")
+
         img_ts = image_timestamps_us(t0_us, NUM_IMAGE_FRAMES)
         image_list = []
-        for alp_idx in CAMERA_DISPLAY_ORDER:
+        for alp_idx in cam_order:
             cam_frames = []
             for t in img_ts:
                 idx = nearest_frame_index(frames, int(t))
@@ -157,7 +191,7 @@ class ClipCacheStore:
             image_list.append(torch.stack(cam_frames, dim=0))
 
         image_frames = torch.stack(image_list, dim=0)  # (Ncam, T, C, H, W)
-        camera_indices = torch.tensor(CAMERA_DISPLAY_ORDER, dtype=torch.int64)
+        cam_tensor = torch.tensor(cam_order, dtype=torch.int64)
 
         hist_ts = history_timestamps_us(t0_us, NUM_HISTORY_STEPS)
         hist_xyz_w, hist_rot_w = interpolate_poses(hist_ts, times_us, xyz, rot_mats)
@@ -167,7 +201,7 @@ class ClipCacheStore:
             "clip_id": clip_id,
             "t0_us": t0_us,
             "image_frames": image_frames,
-            "camera_indices": camera_indices,
+            "camera_indices": cam_tensor,
             "ego_history_xyz": torch.from_numpy(hist_xyz).float().unsqueeze(0).unsqueeze(0),
             "ego_history_rot": torch.from_numpy(hist_rot).float().unsqueeze(0).unsqueeze(0),
         }

@@ -9,6 +9,8 @@
     cameraOrder: [0, 1, 2, 6],
     cameraLabels: {},
     busy: false,
+    boxes: [],
+    detCam: 1,
   };
 
   const PLACEHOLDER = "选择时间点后点击「预测轨迹」或「提问」，推理文本会显示在这里。";
@@ -30,8 +32,14 @@
     busyBanner: document.getElementById("busyBanner"),
     textOut: document.getElementById("textOut"),
     bevCanvas: document.getElementById("bevCanvas"),
+    detPanel: document.getElementById("detPanel"),
+    detCamSelect: document.getElementById("detCamSelect"),
+    detBaseSelect: document.getElementById("detBaseSelect"),
+    detCanvas: document.getElementById("detCanvas"),
+    detMeta: document.getElementById("detMeta"),
     lightbox: document.getElementById("lightbox"),
     lightboxImg: document.getElementById("lightboxImg"),
+    lightboxOverlay: document.getElementById("lightboxOverlay"),
     lightboxCaption: document.getElementById("lightboxCaption"),
     lightboxClose: document.getElementById("lightboxClose"),
   };
@@ -87,7 +95,138 @@
     }
   }
 
-  function openLightbox(src, caption) {
+  /** Parse normalized boxes like [x1,y1,x2,y2] from model text. */
+  function parseBoxes(text) {
+    if (!text) return [];
+    const boxes = [];
+    const re = /\[\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\]/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      let nums = m.slice(1, 5).map(Number);
+      if (nums.some((n) => Number.isNaN(n))) continue;
+      // If values look like 0-1000 absolute, normalize; if >1 and <=1000 treat as /1000 (Qwen style)
+      const maxAbs = Math.max(...nums.map(Math.abs));
+      if (maxAbs > 1.5 && maxAbs <= 1000) {
+        nums = nums.map((n) => n / 1000);
+      } else if (maxAbs > 1000) {
+        // skip pixel coords without image size
+        continue;
+      }
+      let [x1, y1, x2, y2] = nums;
+      if (x2 < x1) [x1, x2] = [x2, x1];
+      if (y2 < y1) [y1, y2] = [y2, y1];
+      x1 = Math.max(0, Math.min(1, x1));
+      y1 = Math.max(0, Math.min(1, y1));
+      x2 = Math.max(0, Math.min(1, x2));
+      y2 = Math.max(0, Math.min(1, y2));
+      if (x2 - x1 < 1e-4 || y2 - y1 < 1e-4) continue;
+      boxes.push([x1, y1, x2, y2]);
+    }
+    return boxes;
+  }
+
+  function drawBoxesOnCanvas(ctx, boxes, w, h, { lineWidth = 3 } = {}) {
+    boxes.forEach((box, i) => {
+      const [x1, y1, x2, y2] = box;
+      const px = x1 * w;
+      const py = y1 * h;
+      const bw = (x2 - x1) * w;
+      const bh = (y2 - y1) * h;
+      ctx.strokeStyle = i % 2 === 0 ? "#ff3b5c" : "#00c2a8";
+      ctx.lineWidth = lineWidth;
+      ctx.strokeRect(px, py, bw, bh);
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.font = `${Math.max(14, Math.round(w / 60))}px IBM Plex Mono, monospace`;
+      const label = `#${i + 1} [${x1.toFixed(3)}, ${y1.toFixed(3)}, ${x2.toFixed(3)}, ${y2.toFixed(3)}]`;
+      const ty = Math.max(16, py - 6);
+      ctx.fillText(label, px + 2, ty);
+    });
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("image load failed: " + src));
+      img.src = src;
+    });
+  }
+
+  function originalSrc(clipId, t0, cam) {
+    return `/api/clips/${encodeURIComponent(clipId)}/preview?t0_us=${t0}&cam=${cam}&original=1`;
+  }
+
+  function modelInputSrc(clipId, t0, cam) {
+    return `/api/clips/${encodeURIComponent(clipId)}/preview?t0_us=${t0}&cam=${cam}&model_input=1&_=${Date.now()}`;
+  }
+
+  async function renderDetOverlay() {
+    if (!state.boxes.length) {
+      el.detPanel.classList.add("hidden");
+      return;
+    }
+    const clipId = el.clipSelect.value;
+    const t0 = currentT0();
+    const cam = Number(el.detCamSelect.value || state.detCam);
+    const base = el.detBaseSelect ? el.detBaseSelect.value : "model";
+    state.detCam = cam;
+    if (!clipId || t0 == null) return;
+
+    el.detPanel.classList.remove("hidden");
+    const src = base === "original" ? originalSrc(clipId, t0, cam) : modelInputSrc(clipId, t0, cam);
+    const img = await loadImage(src);
+    const maxW = Math.min(1280, img.naturalWidth);
+    const scale = maxW / img.naturalWidth;
+    const w = Math.round(img.naturalWidth * scale);
+    const h = Math.round(img.naturalHeight * scale);
+    el.detCanvas.width = w;
+    el.detCanvas.height = h;
+    const ctx = el.detCanvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, w, h);
+    drawBoxesOnCanvas(ctx, state.boxes, w, h, { lineWidth: Math.max(2, Math.round(w / 400)) });
+    const label = state.cameraLabels[cam] || `cam ${cam}`;
+    const baseLabel = base === "original" ? "原图" : "模型输入图(送进 VLM 前的 1920×1080)";
+    el.detMeta.textContent =
+      `${state.boxes.length} box(es) · ${label} · ${baseLabel} · ${img.naturalWidth}×${img.naturalHeight}\n` +
+      `坐标按归一化 xyxy。同宽高比下原图与模型输入几何一致；VLM 还会再压到 ~590×330，细定位天然粗糙。`;
+  }
+
+  function syncLightboxOverlay() {
+    const canvas = el.lightboxOverlay;
+    if (!state.boxes.length || !el.lightboxImg.naturalWidth) {
+      canvas.classList.add("hidden");
+      return;
+    }
+    const rect = el.lightboxImg.getBoundingClientRect();
+    const dispW = rect.width;
+    const dispH = rect.height;
+    if (!dispW || !dispH) {
+      canvas.classList.add("hidden");
+      return;
+    }
+    canvas.width = Math.round(dispW);
+    canvas.height = Math.round(dispH);
+    canvas.style.width = `${dispW}px`;
+    canvas.style.height = `${dispH}px`;
+    // Center overlay over object-fit:contain image
+    const stage = el.lightboxImg.parentElement.getBoundingClientRect();
+    const left = rect.left - stage.left;
+    const top = rect.top - stage.top;
+    canvas.style.left = `${left}px`;
+    canvas.style.top = `${top}px`;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawBoxesOnCanvas(ctx, state.boxes, canvas.width, canvas.height, {
+      lineWidth: Math.max(2, Math.round(dispW / 350)),
+    });
+    canvas.classList.remove("hidden");
+  }
+
+  function openLightbox(src, caption, cam) {
+    el.lightboxImg.onload = () => {
+      if (cam != null) state.detCam = cam;
+      syncLightboxOverlay();
+    };
     el.lightboxImg.src = src;
     el.lightboxCaption.textContent = caption || "";
     el.lightbox.classList.remove("hidden");
@@ -97,7 +236,25 @@
   function closeLightbox() {
     el.lightbox.classList.add("hidden");
     el.lightboxImg.removeAttribute("src");
+    el.lightboxOverlay.classList.add("hidden");
     document.body.style.overflow = "";
+  }
+
+  function fillDetCamSelect() {
+    el.detCamSelect.innerHTML = "";
+    for (const cam of state.cameraOrder) {
+      const opt = document.createElement("option");
+      opt.value = cam;
+      opt.textContent = state.cameraLabels[cam] || `cam ${cam}`;
+      el.detCamSelect.appendChild(opt);
+    }
+    el.detCamSelect.value = String(state.detCam);
+  }
+
+  function clearBoxes() {
+    state.boxes = [];
+    el.detPanel.classList.add("hidden");
+    el.lightboxOverlay.classList.add("hidden");
   }
 
   function renderCameraGrid() {
@@ -120,7 +277,7 @@
       img.src = thumbSrc;
       btn.appendChild(img);
       btn.addEventListener("click", () => {
-        openLightbox(fullSrc, `${clipId} · ${labelText} · t0=${t0} · 原图`);
+        openLightbox(fullSrc, `${clipId} · ${labelText} · t0=${t0} · 原图`, cam);
       });
       const label = document.createElement("div");
       label.className = "label";
@@ -248,8 +405,10 @@
     el.tSlider.max = Math.max(0, state.t0List.length - 1);
     el.tSlider.value = state.tIndex;
     updateTimelineLabels();
+    fillDetCamSelect();
     renderCameraGrid();
     clearBev();
+    clearBoxes();
     setTextOut(PLACEHOLDER, { placeholder: true });
     el.status.textContent = `就绪 · ${state.t0List.length} frames · ${Number(
       state.meta.duration_s
@@ -295,6 +454,25 @@
     state.tIndex = Number(el.tSlider.value);
     updateTimelineLabels();
     renderCameraGrid();
+    if (state.boxes.length) renderDetOverlay().catch(() => {});
+  });
+
+  el.detCamSelect.addEventListener("change", () => {
+    state.detCam = Number(el.detCamSelect.value);
+    renderDetOverlay().catch((err) => {
+      el.detMeta.textContent = "叠加失败: " + err.message;
+    });
+  });
+  if (el.detBaseSelect) {
+    el.detBaseSelect.addEventListener("change", () => {
+      renderDetOverlay().catch((err) => {
+        el.detMeta.textContent = "叠加失败: " + err.message;
+      });
+    });
+  }
+
+  window.addEventListener("resize", () => {
+    if (!el.lightbox.classList.contains("hidden")) syncLightboxOverlay();
   });
 
   el.lightboxClose.addEventListener("click", closeLightbox);
@@ -357,7 +535,25 @@
         }),
       });
       const coc = out.cot ? `\n\n【CoC】\n${out.cot}` : "";
-      setTextOut(`【VQA】\n\nQ: ${out.question}\n\nA: ${out.answer || "(empty)"}${coc}`);
+      const answer = out.answer || "(empty)";
+      const camsUsed = out.cameras_used || [1];
+      state.boxes = parseBoxes(`${answer}\n${out.cot || ""}`);
+      state.detCam = Number(camsUsed[0]);
+      if (el.detCamSelect.querySelector(`option[value="${state.detCam}"]`)) {
+        el.detCamSelect.value = String(state.detCam);
+      }
+      let boxNote = "";
+      if (state.boxes.length) {
+        boxNote =
+          `\n\n【解析到 ${state.boxes.length} 个框】\n` +
+          state.boxes.map((b, i) => `#${i + 1} [${b.map((v) => v.toFixed(3)).join(", ")}]`).join("\n") +
+          `\nVQA 使用相机: ${camsUsed.join(", ")}（官方默认仅 Front）。框按该相机原图叠加。`;
+        await renderDetOverlay();
+      } else {
+        clearBoxes();
+        boxNote = `\n\nVQA 使用相机: ${camsUsed.join(", ")}`;
+      }
+      setTextOut(`【VQA】\n\nQ: ${out.question}\n\nA: ${answer}${coc}${boxNote}`);
     } catch (err) {
       setTextOut("VQA 失败: " + err.message);
     } finally {

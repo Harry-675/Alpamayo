@@ -10,17 +10,18 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from webapp.clip_loader import ClipCacheStore
+from webapp.clip_loader import MODEL_IMAGE_SIZE, ClipCacheStore
 from webapp.config import (
     CACHE_ROOT,
     CLIPS_ROOT,
     MODEL_PATH,
     NAV_PRESETS,
     VLM_CONFIG_PATH,
+    VQA_CAMERA_ORDER,
     VQA_PRESETS,
 )
 from webapp.model_runtime import ModelRuntime
@@ -46,6 +47,12 @@ class VQARequest(BaseModel):
     clip_id: str
     t0_us: int
     question: str = Field(min_length=1)
+    # Match official notebook default (front wide only). Pass null/omit for default;
+    # use e.g. [1, 6] to add front tele, or [0,1,2,6] for all demo cams.
+    cameras: list[int] | None = Field(
+        default=None,
+        description="Alpamayo camera indices for VQA. Default: front wide only.",
+    )
 
 
 @asynccontextmanager
@@ -92,8 +99,15 @@ def clip_preview(
     t0_us: int = Query(...),
     cam: int = Query(..., description="Alpamayo camera index"),
     original: bool = Query(False, description="Serve full-resolution source image"),
+    model_input: bool = Query(
+        False,
+        description="Serve the exact HxW RGB fed into the model before VLM processor",
+    ),
 ):
     try:
+        if model_input:
+            jpeg = store.model_input_jpeg(clip_id, t0_us, cam)
+            return Response(content=jpeg, media_type="image/jpeg")
         path = (
             store.original_image_path(clip_id, t0_us, cam)
             if original
@@ -103,6 +117,21 @@ def clip_preview(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return FileResponse(path, media_type="image/jpeg")
 
+
+@app.get("/api/runtime/image_info")
+def image_info() -> dict[str, Any]:
+    h, w = MODEL_IMAGE_SIZE
+    return {
+        "model_input_hw": [h, w],
+        "vlm_max_pixels": 196608,
+        "vlm_min_pixels": 163840,
+        "note": (
+            "Loader resizes to model_input_hw; Qwen-VL processor then shrinks "
+            "further to ~max_pixels. Normalized boxes are relative to the "
+            "processor view (same aspect), so large errors are usually model "
+            "localization limits, not a draw/original mismatch."
+        ),
+    }
 
 async def _run_exclusive(fn, *args, **kwargs):
     if infer_lock.locked():
@@ -130,8 +159,9 @@ async def infer_trajectory(req: TrajectoryRequest) -> dict[str, Any]:
 
 @app.post("/api/infer/vqa")
 async def infer_vqa(req: VQARequest) -> dict[str, Any]:
+    cams = req.cameras if req.cameras else list(VQA_CAMERA_ORDER)
     try:
-        data = store.load_model_inputs(req.clip_id, req.t0_us)
+        data = store.load_model_inputs(req.clip_id, req.t0_us, camera_indices=cams)
     except (FileNotFoundError, RuntimeError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

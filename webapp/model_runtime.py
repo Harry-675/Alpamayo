@@ -175,10 +175,12 @@ class ModelRuntime:
         data: dict[str, Any],
         question: str,
         max_generation_length: int = 256,
+        seed: int | None = None,
     ) -> dict[str, Any]:
         self._ensure_loaded()
         model_inputs = self._build_vqa_inputs(data, question)
-        torch.cuda.manual_seed_all(42)
+        if seed is not None:
+            torch.cuda.manual_seed_all(seed)
         with torch.autocast("cuda", dtype=torch.bfloat16):
             extra = self.model.generate_text(
                 data=model_inputs,
@@ -189,10 +191,12 @@ class ModelRuntime:
             )
         answer = extra.get("answer", np.array([[""]]))[0, 0]
         cot = extra.get("cot", np.array([[""]]))[0, 0]
+        cams = data["camera_indices"].detach().cpu().tolist()
         return {
             "question": question,
             "answer": str(answer),
             "cot": str(cot),
+            "cameras_used": cams,
             "t0_us": int(data["t0_us"]),
-            "clip_id": data["clip_id"],
+            "clip_id": str(data["clip_id"]),
         }

@@ -56,6 +56,7 @@
 
       <div class="vqa-block">
         <div class="sub-title">VQA 提问</div>
+        <div class="panel-hint" style="margin-bottom:0.35rem">默认仅用前视相机（与官方 notebook 一致）</div>
         <div id="vqaPresets" class="chips"></div>
         <textarea id="vqaInput" rows="3" placeholder="输入驾驶相关问题…"></textarea>
         <button id="btnVqa" class="secondary" type="button">提问</button>
@@ -77,12 +78,36 @@
         </div>
       </div>
     </section>
+
+    <section id="detPanel" class="panel det-panel hidden">
+      <div class="panel-head">
+        <div class="sub-title" style="margin:0">2D 检测叠加（归一化 xyxy）</div>
+        <label class="det-cam-picker">
+          叠加底图
+          <select id="detBaseSelect">
+            <option value="model" selected>模型输入 (1920×1080)</option>
+            <option value="original">原图</option>
+          </select>
+        </label>
+        <label class="det-cam-picker">
+          相机
+          <select id="detCamSelect"></select>
+        </label>
+      </div>
+      <div class="det-stage">
+        <canvas id="detCanvas"></canvas>
+      </div>
+      <div id="detMeta" class="det-meta"></div>
+    </section>
   </main>
 
   <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="相机放大预览">
     <button id="lightboxClose" class="lightbox-close" type="button" aria-label="关闭">×</button>
     <div class="lightbox-inner">
-      <img id="lightboxImg" alt="放大预览" />
+      <div class="lightbox-stage">
+        <img id="lightboxImg" alt="放大预览" />
+        <canvas id="lightboxOverlay" class="lightbox-overlay hidden"></canvas>
+      </div>
       <div id="lightboxCaption" class="lightbox-caption"></div>
     </div>
   </div>
